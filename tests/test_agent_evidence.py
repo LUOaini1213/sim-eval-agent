@@ -106,6 +106,25 @@ def test_returned_cached_record_still_requires_valid_evidence():
     assert (campaign.records, campaign.order, campaign.batches) == before
 
 
+@pytest.mark.parametrize("key, value", [
+    ("kpis", {**GOOD, "mean_delay_s": 21.0}), ("tripinfo_sha256", "0" * 64),
+    ("simulation_identity", {"schema": 1, "kind": "mock"}), ("sim_options", {"amber_s": 0.0})])
+def test_a_second_version_of_an_accepted_run_is_refused(key, value):
+    evaluator = BatchEvaluator()
+    campaign = agent(evaluator)
+    campaign._run_batch("oat", [NOMINAL])
+    before = deepcopy((campaign.records, campaign.order, campaign.batches))
+
+    def changed(rows):
+        rows[0][key] = value
+        return rows
+
+    evaluator.change = changed
+    with pytest.raises(ValueError, match="conflicting evidence"):
+        campaign._run_batch("refine", [NOMINAL])
+    assert (campaign.records, campaign.order, campaign.batches) == before
+
+
 def test_campaign_owns_nested_evidence_after_acceptance():
     evaluator = BatchEvaluator()
     returned = []

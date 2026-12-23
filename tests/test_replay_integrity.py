@@ -101,6 +101,17 @@ def test_compare_cli_uses_declared_options_and_labels_legacy(tmp_path, monkeypat
         assert summary['meta']['evidence_integrity'] == 'legacy_unknown'
         assert summary['meta']['sumo_runs_simulated'] == 0
         assert all(c['legacy_run_ids'] and c['evidence_integrity'] == 'legacy_unknown' for c in summary['campaigns'])
+        # the written files verify, and relabelling the legacy runs as identified does not
+        import shutil
+        from simeval.report import verify_experiments
+        shutil.copytree(out, base / 'llm')
+        assert verify_experiments(base) == []
+        for where, key, value in ((summary['campaigns'][1], 'evidence_integrity', 'recorded_identity'),
+                                  (summary['meta'], 'replay_policy', 'strict_identity')):
+            honest, where[key] = where[key], value
+            (base / 'llm/summary.json').write_text(json.dumps(summary), encoding='utf-8')
+            assert 'llm mock_llm: legacy evidence silently upgraded' in verify_experiments(base)
+            where[key] = honest
     assert seen[0].options == LEGACY_OPTIONS.as_dict() and seen[0].closed
 
 

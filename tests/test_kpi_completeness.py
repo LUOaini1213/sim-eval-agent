@@ -61,6 +61,17 @@ def test_excluded_incident_still_counts_toward_inserted_total(complete_run):
         compute_kpis(complete_run)
 
 
+def test_a_run_holding_only_the_incident_vehicle_has_no_delay_to_average(complete_run):
+    (complete_run / "tripinfo.xml").write_text(
+        '<tripinfos><tripinfo id="incident_blocker" arrival="-1" timeLoss="500" departDelay="0"/></tripinfos>')
+    stats = ET.parse(complete_run / "stats.xml")
+    stats.find("vehicles").set("loaded", "1")
+    stats.find("vehicles").set("inserted", "1")
+    stats.write(complete_run / "stats.xml")
+    with pytest.raises(ValueError, match="no traveller cohort"):
+        compute_kpis(complete_run)
+
+
 @pytest.mark.parametrize("damage", ["rename_slow_lane", "drop_one_lane", "drop_both_lanes",
     "truncate_end", "duplicate", "shift_end", "shift_begin", "empty"])
 def test_production_requires_exact_detector_cells(complete_run, damage):

@@ -38,6 +38,19 @@ def test_verify_rejects_ambiguous_or_false_evidence(evidence, change):
     assert any(any(word in p.lower() for word in ('duplicate', 'identity', 'cohort', 'seed', 'options', 'scenario')) for p in problems)
 
 
+def test_verify_rejects_a_one_at_a_time_row_its_own_runs_do_not_give(evidence):
+    report, _, check = evidence
+    controller, rows = next(iter(report['oat'].items()))
+    rows[0]['levels']['hi']['mean_delta_margin'] += 0.5
+    assert f'oat {controller}: paired summary differs from record evidence' in check()
+
+
+def test_verify_rejects_records_of_which_only_some_carry_an_identity(evidence):
+    _, runs, check = evidence
+    runs[0]['simulation_identity'] = {'schema': 1, 'kind': 'mock'}
+    assert 'mixed or missing simulation identities in records' in check()
+
+
 def test_report_write_rejects_bad_identity_before_creating_output(tmp_path):
     from simeval.report import write_all
     result = json.loads((ROOT / 'results/report.json').read_text(encoding='utf-8'))
