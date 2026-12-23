@@ -9,6 +9,28 @@ def _key(b: dict) -> str:
 
 
 def summarize_campaigns(campaigns: list[dict], logs: list[dict]) -> dict:
+    names = [c['name'] for c in campaigns]
+    if len(names) != len(set(names)) or sum(c['policy'] == 'deterministic' for c in campaigns) != 1:
+        raise ValueError('campaign names must be unique with exactly one deterministic reference')
+    identities = [c.get('simulation_identity') for c in campaigns]
+    if any(identity is not None for identity in identities) and any(identity != identities[0] for identity in identities):
+        raise ValueError('campaign simulation identities differ')
+    seen = set()
+    llm_names = {c['name'] for c in campaigns if c['policy'] == 'llm'}
+    for entry in logs:
+        key = (entry['campaign'], entry['step'])
+        if entry['campaign'] not in llm_names or key in seen:
+            raise ValueError('unknown campaign or duplicate LLM log step')
+        if type(entry['accepted']) is not bool or entry['accepted'] != (entry['rejection'] is None):
+            raise ValueError('LLM accepted/rejection evidence is inconsistent')
+        expected = entry['parsed'] if entry['accepted'] else entry['deterministic_choice']
+        if entry['used'] != expected:
+            raise ValueError('LLM used action differs from parsed action or deterministic fallback')
+        seen.add(key)
+    for campaign in campaigns:
+        keys = [_key(b) for b in campaign['boundaries']]
+        if len(keys) != len(set(keys)):
+            raise ValueError('duplicate boundary identity in campaign')
     det = next(c for c in campaigns if c["policy"] == "deterministic")
     det_b = {_key(b): [b["last_pass"], b["first_fail"]] for b in det["boundaries"]}
     det_actions = [a["action"] for a in det["actions"]]

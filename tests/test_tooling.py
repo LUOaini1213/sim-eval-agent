@@ -62,3 +62,20 @@ def test_v1_invalid_selection_is_the_diagnosed_set():
     diag = json.loads((ROOT / "results" / "diagnosis" / "summary.json").read_text(encoding="utf-8"))
     assert sorted(r["id"] for r in rerun_check.v1_invalid_runs()) == sorted(diag["invalid_ids"])
     assert len(diag["invalid_ids"]) > 0
+
+
+@pytest.mark.parametrize("script", ["run_agent.py", "compare_llm.py"])
+def test_scripts_refuse_to_overwrite_existing_results(script, tmp_path):
+    """Both scripts stop before simulating anything when --out already holds results."""
+    import sys
+
+    out = tmp_path / "out"
+    out.mkdir()
+    name = "runs.jsonl" if script == "run_agent.py" else "summary.json"
+    (out / name).write_text("kept\n", encoding="utf-8")
+    # --budget 0 / a missing --base keep the broken case cheap: it must fail here, not simulate
+    extra = ["--budget", "0"] if script == "run_agent.py" else ["--base", str(tmp_path / "missing")]
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / script), "--out", str(out), *extra],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 2 and "use a fresh --out" in p.stderr, p.stdout + p.stderr
+    assert [f.name for f in out.iterdir()] == [name] and (out / name).read_text(encoding="utf-8") == "kept\n"

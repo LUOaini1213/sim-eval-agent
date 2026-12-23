@@ -1,8 +1,73 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <detector>
-   <interval begin="0.00" end="60.00" id="loop_merge_1" nVehContrib="10" flow="600.00" occupancy="5.0" speed="20.00" length="5.00" nVehEntered="10"/>
-   <interval begin="0.00" end="60.00" id="loop_merge_2" nVehContrib="30" flow="1800.00" occupancy="9.0" speed="30.00" length="5.00" nVehEntered="30"/>
-   <interval begin="60.00" end="120.00" id="loop_merge_1" nVehContrib="0" flow="0.00" occupancy="0.0" speed="-1.00" length="-1.00" nVehEntered="0"/>
-   <interval begin="60.00" end="120.00" id="loop_down_0" nVehContrib="50" flow="3000.00" occupancy="20.0" speed="5.00" length="5.00" nVehEntered="50"/>
-   <interval begin="1800.00" end="1860.00" id="loop_merge_2" nVehContrib="40" flow="2400.00" occupancy="30.0" speed="2.00" length="5.00" nVehEntered="40"/>
+   <interval begin="0.00" end="60.00" id="loop_merge_1" nVehContrib="10" speed="20.00" />
+   <interval begin="0.00" end="60.00" id="loop_merge_2" nVehContrib="30" speed="30.00" />
+   <interval begin="60.00" end="120.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="60.00" end="120.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="120.00" end="180.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="120.00" end="180.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="180.00" end="240.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="180.00" end="240.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="240.00" end="300.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="240.00" end="300.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="300.00" end="360.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="300.00" end="360.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="360.00" end="420.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="360.00" end="420.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="420.00" end="480.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="420.00" end="480.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="480.00" end="540.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="480.00" end="540.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="540.00" end="600.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="540.00" end="600.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="600.00" end="660.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="600.00" end="660.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="660.00" end="720.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="660.00" end="720.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="720.00" end="780.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="720.00" end="780.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="780.00" end="840.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="780.00" end="840.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="840.00" end="900.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="840.00" end="900.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="900.00" end="960.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="900.00" end="960.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="960.00" end="1020.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="960.00" end="1020.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1020.00" end="1080.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1020.00" end="1080.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1080.00" end="1140.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1080.00" end="1140.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1140.00" end="1200.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1140.00" end="1200.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1200.00" end="1260.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1200.00" end="1260.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1260.00" end="1320.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1260.00" end="1320.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1320.00" end="1380.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1320.00" end="1380.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1380.00" end="1440.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1380.00" end="1440.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1440.00" end="1500.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1440.00" end="1500.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1500.00" end="1560.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1500.00" end="1560.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1560.00" end="1620.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1560.00" end="1620.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1620.00" end="1680.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1620.00" end="1680.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1680.00" end="1740.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1680.00" end="1740.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1740.00" end="1800.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1740.00" end="1800.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1800.00" end="1860.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1800.00" end="1860.00" id="loop_merge_2" nVehContrib="40" speed="2.00" />
+   <interval begin="1860.00" end="1920.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1860.00" end="1920.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1920.00" end="1980.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1920.00" end="1980.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="1980.00" end="2040.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="1980.00" end="2040.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
+   <interval begin="2040.00" end="2100.00" id="loop_merge_1" nVehContrib="0" speed="-1.00" />
+   <interval begin="2040.00" end="2100.00" id="loop_merge_2" nVehContrib="0" speed="-1.00" />
 </detector>
