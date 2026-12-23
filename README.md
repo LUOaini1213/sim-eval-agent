@@ -22,7 +22,7 @@
 - **被测系统（SUT）**：一个高速主线 + 入口匝道合流瓶颈上的匝道信号控制器，两个变体：定时控制（fixed-time，720 veh/h 一车一绿）和 ALINEA 反馈控制（下游占有率目标 12%，K_R = 70 veh/h/%，带排队超限清空）。另有不控制（none）作为参照，只在名义场景跑。控制器是纯 Python（`simeval/controller.py`），通过 TraCI 每 30 s 改写匝道信号配时；v2 起每个绿灯后有 2.5 s 黄灯（见下文 INVALID 诊断）。
 - **路网**：脚本生成（`simeval/network.py` → netconvert），双车道主线、约 330 m 加速车道后车道消失、约 300 m 匝道排队区、一段右车道可被"事故"占用的路段。netconvert 输出里带时间戳的注释头被去掉，所以重新生成是**逐字节一致**的（`python scripts/build_network.py --check`；Windows 与 Linux 结果见生成块）。
 - **场景空间**（`simeval/scenario.py`）：主线需求、匝道需求、货车比例、事故开始时刻与持续时长、驾驶员不完美度 sigma、控制器变体、随机种子。到达过程是指数分布车头时距，由 SUMO `--seed` 决定。
-- **事故怎么仿真**（`simeval/runner.py`，v2 默认 `stall`）：事故开始时，从右车道上游挑一辆"用普通制动（不超过它自己的 decel）就能停到事故点"的最近车辆，给它一个停车指令，停到事故结束时刻再开走。它是交通流里一辆普通的车，后车靠跟驰和换道反应，路段通行权限从头到尾不变。事故车本身不计入任何 KPI；实际开始停住的时刻从 SUMO stop 输出里读回（`incident_onset_s`）。v1 的做法（运行中用 TraCI 禁行右车道）保留为 `traci_disallow`，只用于复现诊断。
+- **事故怎么仿真**（`simeval/runner.py`，v2 默认 `stall`）：事故开始时，从右车道上游挑一辆"用普通制动（不超过它自己的 decel）就能停到事故点"的最近车辆，给它一个停车指令，停到事故结束时刻再开走。它是交通流里一辆普通的车，后车靠跟驰和换道反应，路段通行权限从头到尾不变。事故车自身的行程、延误和车辆分母被排除；其他车辆接近事故车的 TTC 冲突仍计入安全替代指标；实际开始停住的时刻从 SUMO stop 输出里读回（`incident_onset_s`）。v1 的做法（运行中用 TraCI 禁行右车道）保留为 `traci_disallow`，只用于复现诊断。
 - **KPI**（`simeval/kpi.py`）：全部从 SUMO 输出文件解析，不读 TraCI 状态——人均延误（timeLoss + departDelay，含路网外排队）、通过量、合流区主线流量加权地点车速、匝道 95 分位延误、SSM 记录的 TTC < 1.5 s 冲突数（每千车），以及 teleport / collision 计数作为**有效性检查**，另记录紧急停车次数。
 - **通过/失败准则**（`simeval/criteria.py`）：人均延误 ≤ 60 s、匝道 p95 延误 ≤ 120 s、合流区车速 ≥ 75 km/h、TTC 冲突 ≤ 10 /千车；出现 teleport 或 collision 的 run 判为 INVALID（仿真本身不可信）。阈值是本项目自定的验收线，不是任何标准。每条准则给出归一化余量，run 余量取最小值，作为连续输出。
 - **agent 循环**（`simeval/agent.py`，默认完全确定性、不调用任何 LLM）：
@@ -39,13 +39,13 @@
 
 - 每个网格点跑 20 个配对种子（所有点用同一组种子），通过率 = 通过的种子数 / 20，配 Wilson 95% 区间；
 - 区间下端 > 0.5 记为"确定通过"，上端 < 0.5 记为"确定不通过"，其余为"未定"（20 个种子时即：≥ 15 个通过为确定通过，≤ 5 个通过为确定不通过）；
-- **边界带** = 从最后一个确定通过的点到其后第一个确定不通过的点；带外每个点的通过率都在 95% 意义上落在 50% 的同一侧；
+- **边界带** = 从最后一个确定通过的点到其后第一个确定不通过的点；区间是每个采样点各自的 Wilson 95% 区间，不是对整条边界带的同时 95% 保证；未采样位置不作安全性结论；
 - **点估计 x50** = 通过率的保序（单调不增）拟合穿过 0.5 的位置，线性插值；
-- 若网格两端还没到"确定"，就往那一侧加一个点（最多一次）；仍未闭合的带如实标为"未闭合"。另外检查是否有"确定不通过"的点出现在"确定通过"的点的通过一侧（单调性在区间意义上被破坏）。
+- 若网格两端还没到"确定"，就往那一侧加一个点（最多一次）；仍未闭合的带如实标为"未闭合"。另外检查所有逐点区间是否允许从通过侧单调不增：若较后点的区间下端高于较前点的上端，就标为不支持单调边界，即使两点的通过率都超过 50%。
 
 ### Morris 的范围怎么定
 
-v1 的拉丁超立方筛查用的是全参数范围，几乎全部不通过，没有区分力。v2 的 Morris 用"标定范围"：某参数若在 5 种子二分里找到过边界，范围取名义值 ± 1.25 ×（名义值到最近边界中点的距离），并截到允许范围内——刚好越过最近的失效边界，两种结果都会出现，又不进入远处全失败的饱和区；没有找到边界的参数（单因素移到两端都不翻转判定）用全范围。输出是 run 余量（连续值），每个设计点在同一组种子上跑，基本效应在**同一种子内**计算（配对），种子间的离散单独报告为 σ_seed。
+v1 的拉丁超立方筛查用的是全参数范围，几乎全部不通过，没有区分力。v2 的 Morris 用"标定范围"：某参数若在 5 种子二分里找到过边界，范围取名义值 ± 1.25 ×（名义值到最近边界中点的距离），并截到允许范围内，使设计靠近已探索边界。没有探索到二分边界时用全范围，并区分"单因素筛查未发现翻转"与"发现翻转但没有二分"；预算或策略可能留下未探索方向，全范围也可能出现效应饱和。输出是 run 余量（连续值），每个设计点在同一组种子上跑，基本效应在**同一种子内**计算（配对），种子间的离散单独报告为 σ_seed。
 
 ## 三条命令复现
 
@@ -54,7 +54,7 @@ Python 3.11（CI 用的版本；WSL 复核用的是 3.12）。
 ```bash
 pip install -r requirements.txt          # 含 eclipse-sumo==1.24.0；已装 SUMO 1.24.0 并设好 SUMO_HOME 可跳过该行
 python -m pytest -q                      # 单元 + 集成测试（无 SUMO 时 tests/test_sumo_integration.py 的集成测试自动跳过，其余照常通过）
-python scripts/run_agent.py              # 实跑并写 results/；随后 python scripts/render_readme.py 刷新下表
+python scripts/run_agent.py --out new_results  # 实跑到新目录；目录里已有结果文件时会拒绝覆盖
 ```
 
 辅助脚本：
@@ -65,7 +65,7 @@ python scripts/run_agent.py              # 实跑并写 results/；随后 python
 - `scripts/render_readme.py --check`：README 的两个生成块（顶部 TL;DR 和下面的结果块）与 `results/*.json` 不一致就失败（CI 与测试里都跑）；
 - `scripts/rerun_check.py --n 6`：按固定间隔抽取已提交的 run 重新仿真，比对 KPI 与 tripinfo 哈希；`--v1-invalid` 改为用 v1 的仿真方式重跑 v1 的全部 INVALID run 并比对；
 - `scripts/linux_check.sh`：在 Linux（本项目用 WSL Ubuntu 24.04）里 clone 当前提交、pip 装 SUMO 1.24.0、跑测试、逐字节比对路网、抽样重跑，写 `results/linux_check.json`；
-- `scripts/mutation_check.py`：变异测试，逐个故意改坏代码、确认对应测试会失败再还原，结果写入 [MUTATION.md](MUTATION.md)；
+- `scripts/mutation_check.py`：变异测试，逐个故意改坏代码、确认对应测试会失败再还原；只有 pytest 退出码为 1（有测试失败）才算检出，收集或内部错误算检查本身失败；结果写入 [MUTATION.md](MUTATION.md)；
 - `scripts/build_network.py --check`、`scripts/rebuild_report.py`：同 v1。
 
 CI（`.github/workflows/ci.yml`，状态见顶部徽章）：
@@ -73,6 +73,19 @@ CI（`.github/workflows/ci.yml`，状态见顶部徽章）：
 - Ubuntu + pip 装的 SUMO 1.24.0：路网逐字节检查、全部测试、`verify_results.py`、`render_readme.py --check`、`rerun_check.py --n 3`（抽 3 个已提交的 v2 run 重新仿真，KPI 或 tripinfo 哈希不同就失败）、`rerun_check.py --v1-invalid`（用 v1 的仿真方式重跑 v1 的全部 INVALID run，同样要求一致）、冒烟运行；
 - Windows + pip 装的 SUMO 1.24.0：`rerun_check.py --n 3` 和 `rerun_check.py --v1-invalid`；
 - Ubuntu 和 Windows 上**不装 SUMO**：全部测试（SUMO 集成测试跳过）、`verify_results.py`、`render_readme.py --check`。
+
+### 证据与回放
+
+新产生的 SUMO 记录带有仿真选项、路网哈希、SUMO 版本和仿真相关源码的哈希（`simulation_identity`）。回放时这些必须与当前环境一致，不一致就拒绝；所以改动这些源码后，旧记录不能再静默当作缓存使用。`results/` 里已提交的记录早于这个字段：回放它们要显式加 `--allow-legacy-replay`，产物标为 `legacy_unknown`。纯函数测试的记录标为 `mock`。这些检查只保证内部一致，不能独立证明某次仿真确实发生过。
+
+```bash
+python scripts/verify_results.py                 # 核验已提交的记录内部一致
+python scripts/run_agent.py --smoke --out new_smoke --jobs 2
+python scripts/verify_results.py --dir new_smoke
+python scripts/compare_llm.py --base results --out new_llm --allow-legacy-replay
+```
+
+最后一条命令需要本地 Ollama，会调用模型并补跑缺失的场景；补跑用的仿真选项取自 `--base` 目录的 `report.json`。`run_agent.py` 和 `compare_llm.py` 的输出目录里已有结果文件时会直接退出，不覆盖。
 
 ## 结果（本机实跑，脚本生成）
 

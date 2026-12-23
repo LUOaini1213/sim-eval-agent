@@ -12,15 +12,18 @@ from __future__ import annotations
 
 import random
 import time
+from math import isfinite
+from numbers import Integral, Real
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
 from . import criteria
 from . import morris as mo
-from .attribution import majority_fail, one_at_a_time, stratified
+from .attribution import majority_fail, one_at_a_time, stratified, validate_seeds
 from .boundary import Bisection
 from .criteria import PASS
 from .policy import DeterministicPolicy
-from .scenario import NOMINAL, PARAMS, Scenario
+from .scenario import CONTROLLERS, NOMINAL, PARAMS, Scenario
 from .stats import boundary_from_rates
 
 DEFAULT_TOL = {
@@ -51,6 +54,32 @@ class AgentConfig:
     morris_levels: int = 4
     morris_seeds: tuple[int, ...] = (1, 2)
 
+    def __post_init__(self):
+        self.validate()
+
+    def validate(self):
+        for name in ("budget", "screen_n", "max_probes", "refine_extend", "morris_r", "agent_seed"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        if isinstance(self.refine_points, bool) or not isinstance(self.refine_points, Integral) or self.refine_points < 1:
+            raise ValueError("refine_points must be a positive integer")
+        if isinstance(self.morris_levels, bool) or not isinstance(self.morris_levels, Integral) or self.morris_levels < 2 or self.morris_levels % 2:
+            raise ValueError("morris_levels must be an even integer >= 2")
+        validate_seeds(self.seeds)
+        validate_seeds(self.refine_seeds, name="refine_seeds", allow_empty=True)
+        validate_seeds(self.morris_seeds, name="morris_seeds", allow_empty=self.morris_r == 0)
+        if (not isinstance(self.controllers, (list, tuple)) or not self.controllers
+                or any(c not in CONTROLLERS for c in self.controllers) or len(set(self.controllers)) != len(self.controllers)):
+            raise ValueError("controllers must be nonempty, known and distinct")
+        if self.reference_controller is not None and self.reference_controller not in CONTROLLERS:
+            raise ValueError("unknown reference_controller")
+        if not isinstance(self.tol, dict) or set(self.tol) != set(PARAMS):
+            raise ValueError("tol must provide every scenario parameter exactly once")
+        for name, value in [("refine_step_tol", self.refine_step_tol), *self.tol.items()]:
+            if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+
 
 class BudgetExhausted(Exception):
     pass
@@ -59,7 +88,8 @@ class BudgetExhausted(Exception):
 class Agent:
     def __init__(self, evaluator, config: AgentConfig | None = None, policy=None, nominal: Scenario = NOMINAL):
         self.ev = evaluator
-        self.cfg = config or AgentConfig()
+        self.cfg = deepcopy(config) if config is not None else AgentConfig()
+        self.cfg.validate()
         self.policy = policy or DeterministicPolicy()
         self.nominal = nominal
         self.records: dict[str, dict] = {}   # id -> record (first phase that requested it)
@@ -70,21 +100,48 @@ class Agent:
 
     # ------------------------------------------------------------------ plumbing
     def _run_batch(self, phase: str, scenarios: list[Scenario]) -> list[dict]:
+        from .evaluator import validate_record
+
         new = {s.id for s in scenarios} - set(self.records)
         if self.ev.runs_executed + len(new) > self.cfg.budget:
             raise BudgetExhausted(phase)
         t0 = time.perf_counter()
-        recs = self.ev.evaluate(scenarios)
+        try:
+            recs = list(self.ev.evaluate(scenarios))
+        except TypeError as exc:
+            raise ValueError("evaluator must return an ordered record cohort") from exc
         wall = round(time.perf_counter() - t0, 1)
-        out = []
+        if any(not isinstance(r, dict) for r in recs):
+            raise ValueError("evaluator must return run records")
         for r in recs:
-            if r["id"] not in self.records:
-                rec = dict(r)
-                rec["eval"] = criteria.evaluate(r["kpis"])
+            validate_record(r)
+        if [r["id"] for r in recs] != [s.id for s in scenarios]:
+            raise ValueError("evaluator record cohort differs from the requested order")
+
+        # Validate the whole batch, including cache hits, before accepting any evidence.
+        # Real evaluator execution costs remain charged if evidence is rejected.
+        try:
+            evaluations = [criteria.evaluate(r["kpis"]) for r in recs]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("evaluator record has missing or malformed KPI evidence") from exc
+        staged, order = {}, []
+        for r, evaluation in zip(recs, evaluations):
+            previous = self.records.get(r["id"], staged.get(r["id"]))
+            if previous is not None:
+                if any(previous.get(key) != r.get(key) for key in
+                       ("scenario", "kpis", "simulation_identity", "sim_options", "tripinfo_sha256")):
+                    raise ValueError("conflicting evidence for the same scenario identity")
+            else:
+                rec = deepcopy(r)
+                rec["eval"] = evaluation
                 rec["phase"] = phase
                 rec["batch"] = len(self.batches)
-                self.records[r["id"]] = rec
-                self.order.append(r["id"])
+                staged[r["id"]] = rec
+                order.append(r["id"])
+        self.records.update(staged)
+        self.order.extend(order)
+        out = []
+        for r in recs:
             out.append(self.records[r["id"]])
         self.batches.append({"phase": phase, "size": len(scenarios), "new_runs": len(new), "wall_s": wall})
         return out
@@ -237,9 +294,9 @@ class Agent:
                 "bisection": [b["last_pass"], b["first_fail"]], "grid": xs, "run_ids": ids, **res}
 
     # ------------------------------------------------------------------ Morris
-    def morris(self, boundaries: list[dict]) -> dict:
+    def morris(self, boundaries: list[dict], oat=None) -> dict:
         names = list(PARAMS)
-        ranges = mo.calibrated_ranges(self.nominal.canonical(), boundaries)
+        ranges = mo.calibrated_ranges(self.nominal.canonical(), boundaries, oat=oat)
         unit = mo.trajectories(names, self.cfg.morris_r, self.cfg.morris_levels, seed=self.cfg.agent_seed)
         traj = [[mo.scale(u, ranges) for u in pts] for pts in unit]
         scen = [self._at(c, s, **pt) for pts in traj for pt in pts
@@ -277,7 +334,7 @@ class Agent:
                 for b in boundaries:
                     refined.append(self.refine(b))
             if self.cfg.morris_r > 0:
-                morris = self.morris(boundaries)
+                morris = self.morris(boundaries, oat_rows)
         except BudgetExhausted as e:
             stop_reason = f"budget of {self.cfg.budget} runs would be exceeded in phase {e.args[0]}"
             boundaries += [self._summarize(b) for b in self._open]  # partial, converged may be False
@@ -302,11 +359,16 @@ class Agent:
 def morris_summary(records: dict[str, dict], traj: list[list[dict]], ranges: dict, controller: str,
                    seeds, nominal: Scenario = NOMINAL) -> dict:
     """Morris statistics of the run margin for one controller, from run records keyed by id."""
+    seeds = validate_seeds(seeds, name="Morris summary seeds")
     y, verdicts = {}, []
     for j, pts in enumerate(traj):
         for i, pt in enumerate(pts):
             for s in seeds:
-                r = records[nominal.with_(controller=controller, seed=s, **pt).id]
+                expected = nominal.with_(controller=controller, seed=s, **pt)
+                r = records[expected.id]
+                if (isinstance(r["scenario"]["seed"], bool) or r["id"] != expected.id
+                        or r["scenario"] != expected.canonical()):
+                    raise ValueError("Morris record does not match its paired scenario")
                 y[(j, i, s)] = r["eval"]["margin"]
                 verdicts.append(r["eval"]["verdict"])
     stats = mo.summarize(mo.elementary_effects(traj, ranges, y))

@@ -6,12 +6,55 @@ scenario id; ``FunctionEvaluator`` wraps a pure function (used by tests / mocks)
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
+from copy import deepcopy
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterable
 
 from .scenario import Scenario
+
+
+def validate_record(record: dict) -> None:
+    """An id is meaningful only when it identifies the complete canonical scenario."""
+    try:
+        scenario = Scenario.from_dict(record['scenario'])
+        canonical = scenario.canonical()
+        if (record['id'] != scenario.id or
+                json.dumps(record['scenario'], sort_keys=True, allow_nan=False) !=
+                json.dumps(canonical, sort_keys=True, allow_nan=False)):
+            raise ValueError('record id/scenario identity mismatch')
+    except (KeyError, TypeError) as exc:
+        raise ValueError('invalid record scenario identity') from exc
+
+
+def simulation_identity(net, options) -> dict:
+    """Content identity, not a signed claim that an external simulation occurred."""
+    from .runner import SimOptions
+    from .sumo_env import sumo_version
+    files = ('scenario.py', 'runner.py', 'controller.py', 'network.py', 'kpi.py',
+             'criteria.py', 'sumo_env.py', 'evaluator.py', 'diagnosis.py')
+    source = {name: hashlib.sha256((Path(__file__).parent / name).read_text(encoding='utf-8')
+                                  .replace('\r\n', '\n').encode('utf-8')).hexdigest() for name in files}
+    return dict(schema=1, kind='sumo', sim_options=SimOptions(**options).as_dict(),
+                network_sha256=hashlib.sha256(Path(net).read_bytes()).hexdigest(),
+                sumo_version=sumo_version(), source_sha256=source)
+
+
+def _compatible(record, identity, options=None, *, allow_legacy=False):
+    validate_record(record)
+    if options is not None and 'sim_options' in record and record['sim_options'] != options:
+        raise ValueError('record simulation options mismatch')
+    actual = record.get('simulation_identity')
+    if actual is not None:
+        if actual != identity:
+            raise ValueError('record simulation identity mismatch')
+        if actual.get('kind') == 'sumo' and record.get('sim_options') != actual.get('sim_options'):
+            raise ValueError('record options disagree with simulation identity')
+    elif not allow_legacy:
+        raise ValueError('legacy record has no simulation identity; explicit legacy replay is required')
+    return actual is not None
 
 
 def _body_sha256(path: Path) -> str:
@@ -27,6 +70,7 @@ def _run_one(args: tuple) -> dict:
 
     sdict, net, work, keep = args[:4]
     opts = SimOptions(**args[4]) if len(args) > 4 and args[4] else DEFAULT_OPTIONS
+    identity = simulation_identity(net, opts.as_dict())
     s = Scenario.from_dict(sdict)
     run_dir = Path(work) / s.id
     meta = run_scenario(s, Path(net), run_dir, opts=opts)
@@ -39,6 +83,8 @@ def _run_one(args: tuple) -> dict:
         "meter_rate_mean_veh_h": round(sum(rates) / len(rates), 1),
         "tripinfo_sha256": _body_sha256(run_dir / "tripinfo.xml"),
         "wall_s": meta["wall_s"],
+        "sim_options": opts.as_dict(),
+        "simulation_identity": identity,
     }
     if opts.log_warnings:
         from .diagnosis import summarize
@@ -46,6 +92,8 @@ def _run_one(args: tuple) -> dict:
         rec["log"] = summarize((run_dir / "sumo_log.txt").read_text(encoding="utf-8", errors="replace"))
     if not keep:
         shutil.rmtree(run_dir, ignore_errors=True)
+    if simulation_identity(net, opts.as_dict()) != identity:
+        raise ValueError('simulation inputs changed during execution')
     return rec
 
 
@@ -53,7 +101,9 @@ class SumoEvaluator:
     def __init__(self, net: Path, work_dir: Path, jobs: int = 4, keep_raw: bool = False,
                  options: dict | None = None):
         self.net, self.work_dir, self.jobs, self.keep_raw = Path(net), Path(work_dir), jobs, keep_raw
-        self.options = options or {}
+        from .runner import SimOptions
+        self.options = SimOptions(**(options or {})).as_dict()
+        self.identity = simulation_identity(self.net, self.options)
         self.cache: dict[str, dict] = {}
         self.runs_executed = 0
         self._pool: ProcessPoolExecutor | None = None
@@ -63,7 +113,12 @@ class SumoEvaluator:
             self._pool.shutdown()
             self._pool = None
 
+    def validate_identity(self):
+        if simulation_identity(self.net, self.options) != self.identity:
+            raise ValueError('simulation identity changed; create a new evaluator')
+
     def evaluate(self, scenarios: Iterable[Scenario]) -> list[dict]:
+        self.validate_identity()
         scenarios = list(scenarios)
         todo = []
         seen = set()
@@ -80,9 +135,12 @@ class SumoEvaluator:
                     self._pool = ProcessPoolExecutor(max_workers=self.jobs)
                 recs = list(self._pool.map(_run_one, args))
             for r in recs:
+                _compatible(r, self.identity, self.options)
                 self.cache[r["id"]] = r
             self.runs_executed += len(recs)
-        return [self.cache[s.id] for s in scenarios]
+        for s in scenarios:
+            _compatible(self.cache[s.id], self.identity, self.options)
+        return [deepcopy(self.cache[s.id]) for s in scenarios]
 
 
 class FunctionEvaluator:
@@ -92,14 +150,17 @@ class FunctionEvaluator:
         self.fn = fn
         self.cache: dict[str, dict] = {}
         self.runs_executed = 0
+        self.identity = {'schema': 1, 'kind': 'mock'}
 
     def evaluate(self, scenarios: Iterable[Scenario]) -> list[dict]:
         out = []
         for s in scenarios:
             if s.id not in self.cache:
-                self.cache[s.id] = {"id": s.id, "scenario": s.canonical(), "kpis": self.fn(s), "wall_s": 0.0}
+                self.cache[s.id] = {"id": s.id, "scenario": s.canonical(), "kpis": self.fn(s), "wall_s": 0.0,
+                                    "simulation_identity": dict(self.identity)}
                 self.runs_executed += 1
-            out.append(self.cache[s.id])
+            _compatible(self.cache[s.id], self.identity)
+            out.append(deepcopy(self.cache[s.id]))
         return out
 
 
@@ -110,9 +171,21 @@ class ReplayEvaluator:
     so budgets mean the same thing as in a fresh campaign; ``simulated`` counts real SUMO runs.
     """
 
-    def __init__(self, records: Iterable[dict], fallback):
-        keep = ("id", "scenario", "kpis", "meter_rate_mean_veh_h", "tripinfo_sha256", "wall_s", "log")
-        self.cache: dict[str, dict] = {r["id"]: {k: r[k] for k in keep if k in r} for r in records}
+    def __init__(self, records: Iterable[dict], fallback, *, allow_legacy=False):
+        self.identity = deepcopy(getattr(fallback, 'identity', None))
+        self.options = deepcopy(getattr(fallback, 'options', None))
+        self.allow_legacy = allow_legacy
+        self.cache: dict[str, dict] = {}
+        for record in records:
+            proven = _compatible(record, self.identity, self.options, allow_legacy=allow_legacy)
+            if record['id'] in self.cache:
+                raise ValueError('duplicate record id in replay input')
+            copied = deepcopy(record)
+            for key in ('eval', 'phase', 'batch'):
+                copied.pop(key, None)
+            if not proven:
+                copied['replay_identity'] = {'status': 'legacy_unknown'}
+            self.cache[record['id']] = copied
         self.fallback = fallback
         self.runs_executed = 0
         self.simulated = 0
@@ -121,6 +194,10 @@ class ReplayEvaluator:
 
     def evaluate(self, scenarios: Iterable[Scenario]) -> list[dict]:
         scenarios = list(scenarios)
+        if hasattr(self.fallback, 'validate_identity'):
+            self.fallback.validate_identity()
+        if getattr(self.fallback, 'identity', None) != self.identity or getattr(self.fallback, 'options', None) != self.options:
+            raise ValueError('fallback simulation identity changed')
         missing, seen = [], set()
         for s in scenarios:
             if s.id not in self.cache and s.id not in seen:
@@ -128,12 +205,19 @@ class ReplayEvaluator:
                 seen.add(s.id)
         if missing:
             recs = self.fallback.evaluate(missing)
+            ids = [r.get('id') for r in recs]
+            if len(ids) != len(set(ids)) or set(ids) != {s.id for s in missing}:
+                raise ValueError('fallback record cohort differs from requested scenarios')
             for r in recs:
-                self.cache[r["id"]] = r
-                self.new_records.append(r)
+                _compatible(r, self.identity, self.options)
+            for r in recs:
+                self.cache[r["id"]] = deepcopy(r)
+                self.new_records.append(deepcopy(r))
             self.simulated += len(recs)
         for s in scenarios:
             if s.id not in self._seen:
                 self._seen.add(s.id)
                 self.runs_executed += 1
-        return [self.cache[s.id] for s in scenarios]
+        for s in scenarios:
+            _compatible(self.cache[s.id], self.identity, self.options, allow_legacy=self.allow_legacy)
+        return [deepcopy(self.cache[s.id]) for s in scenarios]

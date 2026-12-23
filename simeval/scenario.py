@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from math import isfinite
+from numbers import Integral, Real
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
@@ -65,10 +67,19 @@ class Scenario:
     def __post_init__(self) -> None:
         if self.controller not in CONTROLLERS:
             raise ValueError(f"unknown controller {self.controller!r}")
+        if isinstance(self.seed, bool) or not isinstance(self.seed, Integral) or self.seed < 0:
+            raise ValueError("seed must be a nonnegative integer")
+        object.__setattr__(self, "seed", int(self.seed))
         for name, p in PARAMS.items():
             v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, Real) or not isfinite(v):
+                raise ValueError(f"{name} must be finite and numeric")
             if not (p.lo <= v <= p.hi):
                 raise ValueError(f"{name}={v} outside [{p.lo}, {p.hi}]")
+            if p.integer and v != int(v):
+                raise ValueError(f"{name} must be integral; use with_ for rounded design points")
+            # IDs and SUMO input generation must use exactly the same values.
+            object.__setattr__(self, name, int(v) if p.integer else round(float(v), 4))
 
     def canonical(self) -> dict:
         d = asdict(self)
@@ -83,6 +94,8 @@ class Scenario:
 
     def with_(self, **kw) -> "Scenario":
         for name, p in PARAMS.items():
+            if name in kw and (isinstance(kw[name], bool) or not isinstance(kw[name], Real) or not isfinite(kw[name])):
+                raise ValueError(f"{name} must be finite and numeric")
             if name in kw and p.integer:
                 kw[name] = int(round(kw[name]))
             elif name in kw:

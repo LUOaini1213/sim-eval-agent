@@ -11,13 +11,47 @@ Two complementary views:
 from __future__ import annotations
 
 from statistics import mean
+from math import isfinite
+from numbers import Integral, Real
 
-from .criteria import PASS
+from .criteria import PASS, FAIL, INVALID
 from .scenario import PARAMS
+
+
+def validate_seeds(seeds, *, name="seeds", allow_empty=False) -> tuple[int, ...]:
+    """An independent-seed cohort cannot contain repeated cached runs."""
+    if not isinstance(seeds, (list, tuple)):
+        raise ValueError(f"{name} must be a list or tuple of distinct integer seeds")
+    if (not seeds and not allow_empty) or any(isinstance(s, bool) or not isinstance(s, Integral) or s < 0 for s in seeds):
+        raise ValueError(f"{name} must contain nonnegative integer seeds and cannot be empty")
+    if len(set(seeds)) != len(seeds):
+        raise ValueError(f"{name} must contain distinct seeds")
+    return tuple(int(s) for s in seeds)
+
+
+def _validate_seed_map(records, name):
+    if not isinstance(records, dict):
+        raise ValueError(f"{name} must map seeds to run records")
+    validate_seeds(list(records), name=name)
+    for seed, record in records.items():
+        try:
+            actual = record["scenario"]["seed"]
+            margin = record["eval"]["margin"]
+            verdict = record["eval"]["verdict"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"incomplete run record in {name}") from exc
+        if isinstance(actual, bool) or not isinstance(actual, Integral) or actual != seed:
+            raise ValueError(f"{name} map key does not match record seed")
+        if isinstance(margin, bool) or not isinstance(margin, Real) or not isfinite(margin):
+            raise ValueError(f"{name} margin must be finite")
+        if verdict not in (PASS, FAIL, INVALID):
+            raise ValueError(f"{name} has an unknown verdict")
 
 
 def majority_fail(verdicts: list[str]) -> bool:
     """A probe point fails if strictly more than half of its seeds are not PASS."""
+    if not verdicts or any(v not in (PASS, FAIL, INVALID) for v in verdicts):
+        raise ValueError("majority requires nonempty valid verdicts")
     bad = sum(v != PASS for v in verdicts)
     return 2 * bad > len(verdicts)
 
@@ -47,22 +81,39 @@ def stratified(rows: list[dict]) -> list[dict]:
 
 def paired_deltas(nominal: dict[int, dict], moved: dict[int, dict]) -> list[tuple[int, float]]:
     """nominal/moved: seed -> run record. Returns (seed, margin_moved - margin_nominal)."""
-    seeds = sorted(set(nominal) & set(moved))
-    return [(s, moved[s]["eval"]["margin"] - nominal[s]["eval"]["margin"]) for s in seeds]
+    _validate_seed_map(nominal, "nominal seeds")
+    _validate_seed_map(moved, "moved seeds")
+    if set(nominal) != set(moved):
+        raise ValueError("paired comparisons require identical seed cohorts")
+    seeds = sorted(nominal)
+    deltas = [(s, moved[s]["eval"]["margin"] - nominal[s]["eval"]["margin"]) for s in seeds]
+    if any(not isfinite(delta) for _, delta in deltas):
+        raise ValueError("paired margin difference overflow")
+    return deltas
 
 
 def one_at_a_time(nominal: dict[int, dict], moved: dict[str, dict[str, dict[int, dict]]]) -> list[dict]:
     """moved[param][level] = seed -> record, level in {'lo','hi'}. One row per param."""
     rows = []
+    _validate_seed_map(nominal, "nominal seeds")
+    nominal_scenario = {k: v for k, v in next(iter(nominal.values()))["scenario"].items() if k != "seed"}
+    if any({k: v for k, v in r["scenario"].items() if k != "seed"} != nominal_scenario for r in nominal.values()):
+        raise ValueError("nominal cohort must vary only in seed")
     nom_fail = majority_fail([r["eval"]["verdict"] for r in nominal.values()])
     for name in sorted(moved):
+        if name not in PARAMS or set(moved[name]) - {"lo", "hi"}:
+            raise ValueError("unknown one-at-a-time parameter or level")
         row = {"param": name, "nominal_fails": nom_fail, "levels": {}}
         influence = 0.0
         for level in ("lo", "hi"):
-            recs = moved[name].get(level)
-            if not recs:
+            if level not in moved[name]:
                 continue
+            recs = moved[name][level]
             d = paired_deltas(nominal, recs)
+            values = {r["scenario"][name] for r in recs.values()}
+            if len(values) != 1 or any({k: v for k, v in r["scenario"].items() if k not in ("seed", name)}
+                                     != {k: v for k, v in nominal_scenario.items() if k != name} for r in recs.values()):
+                raise ValueError("one-at-a-time cohort must move only its named parameter")
             deltas = [x for _, x in d]
             fails = majority_fail([r["eval"]["verdict"] for r in recs.values()])
             row["levels"][level] = {

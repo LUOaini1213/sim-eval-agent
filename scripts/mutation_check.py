@@ -17,9 +17,9 @@ ROOT = _path.ROOT
 MUTATIONS = [
     ("M1", "simeval/kpi.py", "if v is not None and v < threshold:", "if v is not None and v <= threshold:",
      "SSM TTC count uses <= instead of strict <", "tests/test_kpi.py"),
-    ("M2", "simeval/kpi.py", 'd = float(el.get("timeLoss", 0.0)) + float(el.get("departDelay", 0.0))',
-     'd = float(el.get("timeLoss", 0.0))', "delay drops departDelay (insertion backlog)", "tests/test_kpi.py"),
-    ("M3", "simeval/kpi.py", 'if el.get("id") not in MERGE_LOOPS or float(el.get("begin")) >= until:',
+    ("M2", "simeval/kpi.py", 'd = _number(el, "timeLoss") + _number(el, "departDelay")',
+     'd = _number(el, "timeLoss")', "delay drops departDelay (insertion backlog)", "tests/test_kpi.py"),
+    ("M3", "simeval/kpi.py", 'if el.get("id") not in MERGE_LOOPS or _number(el, "begin") >= until:',
      'if el.get("id") not in MERGE_LOOPS:', "merge speed ignores the end of the demand window", "tests/test_kpi.py"),
     ("M4", "simeval/criteria.py", 'return value <= self.limit if self.op == "<=" else value >= self.limit',
      'return value < self.limit if self.op == "<=" else value >= self.limit', "upper limits become exclusive",
@@ -28,8 +28,8 @@ MUTATIONS = [
      "collisions no longer invalidate a run", "tests/test_criteria.py"),
     ("M6", "simeval/runner.py", '"--seed", str(s.seed),', '"--seed", "1",', "every run uses SUMO seed 1 (seed dropped)",
      "tests/test_scenario.py tests/test_sumo_integration.py"),
-    ("M7", "simeval/attribution.py", 'return [(s, moved[s]["eval"]["margin"] - nominal[s]["eval"]["margin"]) for s in seeds]',
-     'return [(s, moved[s]["eval"]["margin"] - nominal[seeds[-1 - seeds.index(s)]]["eval"]["margin"]) for s in seeds]',
+    ("M7", "simeval/attribution.py", 'deltas = [(s, moved[s]["eval"]["margin"] - nominal[s]["eval"]["margin"]) for s in seeds]',
+     'deltas = [(s, moved[s]["eval"]["margin"] - nominal[seeds[-1 - seeds.index(s)]]["eval"]["margin"]) for s in seeds]',
      "OAT pairs runs with the wrong seed", "tests/test_agent_mock.py"),
     ("M8", "simeval/attribution.py", "return 2 * bad > len(verdicts)", "return bad > 0",
      "majority rule becomes any-seed-fails", "tests/test_agent_mock.py"),
@@ -41,8 +41,9 @@ MUTATIONS = [
      "tests/test_controller.py"),
     ("M11", "simeval/network.py", 'return _HEADER_RE.sub("", text, count=1)', "return text",
      "timestamped netconvert header kept in the net file", "tests/test_sumo_integration.py"),
-    ("M12", "simeval/scenario.py", "else round(float(d[name]), 4)", "else float(d[name])",
-     "scenario id no longer canonicalises floats", "tests/test_scenario.py"),
+    ("M12", "simeval/scenario.py", "int(v) if p.integer else round(float(v), 4))", "v)",
+     "the constructor keeps unrounded floats, so the id and the SUMO input can differ",
+     "tests/test_sampling_integrity.py"),
     ("M13", "simeval/policy.py", "if action is not None and action not in allowed:", "if False:",
      "LLM policy accepts vocabulary items it is not allowed to pick", "tests/test_policy.py"),
     ("M14", "simeval/report.py", 'if fresh != rep["claims"]:', "if False:",
@@ -97,6 +98,34 @@ MUTATIONS = [
      "README --check ignores the TL;DR block", "tests/test_results_consistency.py"),
     ("M34", "scripts/rerun_check.py", "    return 1 if bad else 0", "    return 0",
      "rerun_check.py never fails on a re-simulated mismatch", "tests/test_sumo_integration.py"),
+    # ---- added on 2026-12-23 (evidence integrity)
+    ("M35", "simeval/criteria.py", "    if not valid:", "    if False:",
+     "malformed KPI values (NaN, negative, bool, text) are scored", "tests/test_criteria_integrity.py"),
+    ("M36", "simeval/kpi.py", "    if not isfinite(value) or (value < 0 and not (unfinished and value == -1)):", "    if False:",
+     "non-finite or negative XML measurements are accepted", "tests/test_kpi_integrity.py"),
+    ("M37", "simeval/kpi.py", '    if trip["recorded_vehicles"] != stats["inserted"]:', "    if False:",
+     "dropping a delayed vehicle's tripinfo row improves the verdict unnoticed", "tests/test_kpi_completeness.py"),
+    ("M38", "simeval/attribution.py", "    if len(set(seeds)) != len(seeds):", "    if False:",
+     "one seed repeated counts as independent samples", "tests/test_sampling_integrity.py"),
+    ("M39", "simeval/attribution.py",
+     '    if set(nominal) != set(moved):\n        raise ValueError("paired comparisons require identical seed cohorts")\n    seeds = sorted(nominal)',
+     "    seeds = sorted(set(nominal) & set(moved))", "paired OAT silently drops seeds missing on one side",
+     "tests/test_sampling_integrity.py"),
+    ("M40", "simeval/morris.py", "    if isinstance(levels, bool) or not isinstance(levels, Integral) or levels < 2 or levels % 2:",
+     "    if isinstance(levels, bool) or not isinstance(levels, Integral) or levels < 2:",
+     "odd Morris level counts are accepted", "tests/test_sampling_integrity.py"),
+    ("M41", "simeval/stats.py", '"monotone_within_ci": not incompatible,', '"monotone_within_ci": True,',
+     "disjoint increasing intervals are called monotone", "tests/test_sampling_integrity.py"),
+    ("M42", "simeval/evaluator.py", "    elif not allow_legacy:", "    elif False:",
+     "replaying records without an identity needs no opt-in", "tests/test_replay_integrity.py"),
+    ("M43", "simeval/evaluator.py", "    if options is not None and 'sim_options' in record and record['sim_options'] != options:",
+     "    if False:", "replay accepts records made with other simulation options", "tests/test_replay_integrity.py"),
+    ("M44", "simeval/agent.py", '        if [r["id"] for r in recs] != [s.id for s in scenarios]:', "        if False:",
+     "the agent accepts a batch that is not the one it asked for", "tests/test_agent_evidence.py"),
+    ("M45", "simeval/report.py", "        if len(ids) != len(set(ids)) or set(ids) != expected or not expected <= by_id.keys():",
+     "        if False:", "verify() accepts claims resting on repeated or missing seeds", "tests/test_evidence_integrity.py"),
+    ("M46", "scripts/run_agent.py", "    if any((out / name).exists() for name in ('report.json', 'runs.jsonl', 'REPORT.md')):",
+     "    if a.smoke and False:", "run_agent.py overwrites committed results", "tests/test_tooling.py"),
 ]
 
 
@@ -113,6 +142,9 @@ HISTORY = """
   against commit 352a838: 30/30 caught on the first pass (no test had to be added).
 - 2026-11-03, review fixes: M15's pattern was rewritten for the two-block `render_readme.py`; M31-M34 cover
   the SUMO-free command line, `pipefail` in `linux_check.sh`, the generated TL;DR and `rerun_check.py`.
+- 2026-12-23, evidence integrity: M2, M3 and M7 follow the rewritten parsing and pairing code. M12 now targets
+  the constructor, which rounds floats itself since this change (the rounding in `canonical()` became redundant).
+  M35-M46 cover the new input, cohort, replay and overwrite checks. Only pytest exit code 1 counts as caught.
 """
 
 
@@ -145,7 +177,7 @@ def main() -> int:
             rc1, s1 = pytest(sel)
         finally:
             path.write_bytes(original)
-        caught = rc1 != 0
+        caught = rc1 == 1  # 2+ = collection/internal/usage error: the tests never judged the mutant
         ok &= caught
         rows.append((mid, rel, what, sel, s0, s1, "yes" if caught else "NO"))
         print(f"{mid}: {'caught' if caught else 'SURVIVED'}  ({s1})")
@@ -155,7 +187,8 @@ def main() -> int:
         "",
         "Generated by `python scripts/mutation_check.py`. Each row breaks the code on purpose with one exact text",
         "replacement (see `MUTATIONS` in the script), runs the listed tests, and restores the file.",
-        "A mutation is *caught* when those tests pass on clean code and fail on the mutant.",
+        "A mutation is *caught* when those tests pass on clean code and fail on the mutant (pytest exit code 1;",
+        "a collection or internal error, exit code 2 or more, counts as a failed check, not as caught).",
         "",
         f"{sum(r[-1] == 'yes' for r in rows)}/{len(rows)} caught; wall time {wall} s.",
         "",

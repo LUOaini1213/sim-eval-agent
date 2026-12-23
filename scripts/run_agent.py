@@ -1,7 +1,9 @@
 """Run the simulation-evaluation agent against SUMO and write results/.
 
-    python scripts/run_agent.py                 # the full run behind the README numbers
+    python scripts/run_agent.py --out new_results             # the full run behind the README numbers
     python scripts/run_agent.py --smoke --out smoke_results   # tiny CI run
+
+An --out directory that already holds results (such as the committed results/) is refused.
 """
 import argparse
 import datetime as dt
@@ -44,6 +46,9 @@ def main() -> int:
     ap.add_argument("--llm-model", default="qwen2.5:3b", help="Ollama model (CPU only: num_gpu=0)")
     ap.add_argument("--incident-method", default=DEFAULT_OPTIONS.incident_method)
     a = ap.parse_args()
+    out = ROOT / a.out
+    if any((out / name).exists() for name in ('report.json', 'runs.jsonl', 'REPORT.md')):
+        ap.error('output already contains evidence; use a fresh --out directory')
 
     if a.smoke:
         cfg = AgentConfig(budget=60, seeds=(1,), controllers=("fixed",), reference_controller=None,
@@ -74,11 +79,12 @@ def main() -> int:
         "sim_wall_s_sum": round(sum(r["wall_s"] for r in result["runs"]), 1),
         "sim_options": opts.as_dict(),
         **{k: v for k, v in provenance(ROOT).items() if k.startswith("git_")},
+        "simulation_identity": ev.identity,
     }
     if a.policy == "llm":
         meta["llm_model"] = a.llm_model
         meta["llm_log"] = policy.log
-    rep = write_all(result, meta, ROOT / a.out)
+    rep = write_all(result, meta, out)
     print(f"{rep['runs_executed']} runs in {wall} s; stop: {rep['stop_reason']}")
     for b in rep["boundaries"]:
         print(f"  {b['controller']:7} {b['param']:18} pass@{b['last_pass']}  fail@{b['first_fail']}  "
